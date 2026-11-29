@@ -21,9 +21,12 @@ pub mod text;
 use parser_rs::bin::{Reader, Writer};
 pub use parser_rs::{BinError, BinResult};
 
-/// The format version this crate reads and writes: the only one in any
-/// map at hand.
+/// The format version a new file is: World Editor's of 1.26 and before.
 pub const VERSION: u32 = 1;
+
+/// The versions read and written: 1, and Reforged's 2 and 3 (a sound's
+/// [`Reforged`] fields after its cone).
+pub const VERSIONS: std::ops::RangeInclusive<u32> = 1..=3;
 
 /// What an integer field stores for World Editor's "use default": the
 /// game's own value (the sound's label in `UI\SoundInfo\*.slk`, the
@@ -127,6 +130,35 @@ pub struct Sound {
     pub cone_x: f32,
     pub cone_y: f32,
     pub cone_z: f32,
+    /// Versions 2 and 3: the fields after the cone (`None` in version 1).
+    pub reforged: Option<Reforged>,
+}
+
+/// A sound's fields after its cone in versions 2 and 3 (Reforged's World
+/// Editor), in file order, as HiveWE reads them (`base/sounds.ixx`). What
+/// a name says is known from maps that editor saved (the script it made
+/// of them: `SetSoundParamsFromLabel(s, label)`); the rest are numbered,
+/// what they are not known.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Reforged {
+    /// The variable again (`gg_snd_WaterWavesLoop1`), in every map seen.
+    pub name_2: String,
+    /// The sound's label in `UI\SoundInfo\*.slk` (`DeathPactTarget`), its
+    /// parameters taken from there; empty for none.
+    pub label: String,
+    /// The file again, in every map seen.
+    pub file_2: String,
+    pub unknown_3: i32,
+    pub unknown_4: String,
+    pub unknown_5: i32,
+    pub unknown_6: String,
+    pub unknown_7: i32,
+    pub unknown_8: String,
+    pub unknown_9: String,
+    pub unknown_10: String,
+    pub unknown_11: String,
+    /// Version 3's alone (1 in every map seen).
+    pub unknown_12: i32,
 }
 
 /// A field's value, for the text form and tools.
@@ -162,6 +194,7 @@ impl Sound {
             cone_x: DEFAULT_REAL,
             cone_y: DEFAULT_REAL,
             cone_z: DEFAULT_REAL,
+            reforged: None,
         }
     }
 
@@ -225,7 +258,7 @@ impl PartialEq for Sound {
             Value::Int(i) => *i as u32,
             Value::Real(r) => r.to_bits(),
         };
-        (&self.name, &self.file, &self.eax, self.flags) == (&other.name, &other.file, &other.eax, other.flags)
+        (&self.name, &self.file, &self.eax, self.flags, &self.reforged) == (&other.name, &other.file, &other.eax, other.flags, &other.reforged)
             && self
                 .numbers()
                 .iter()
@@ -237,7 +270,7 @@ impl PartialEq for Sound {
 /// A whole `war3map.w3s`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sounds {
-    /// Always [`VERSION`].
+    /// One of [`VERSIONS`].
     pub version: u32,
     pub sounds: Vec<Sound>,
 }
@@ -258,7 +291,7 @@ impl Sounds {
 
     /// The file's bytes.
     pub fn to_bytes(&self) -> BinResult<Vec<u8>> {
-        if self.version != VERSION {
+        if !VERSIONS.contains(&self.version) {
             return Err(BinError::new(
                 0,
                 format!("unknown w3s version {}", self.version),
@@ -278,6 +311,32 @@ impl Sounds {
                     Value::Real(r) => w.f32(*r),
                 }
             }
+            if self.version >= 2 {
+                // A sound of version 1's in a file of 2 or 3: its name and
+                // file again, no label.
+                let made;
+                let r = match &s.reforged {
+                    Some(r) => r,
+                    None => {
+                        made = Reforged { name_2: s.name.clone(), file_2: s.file.clone(), unknown_3: -1, unknown_5: -1, unknown_12: 1, ..Reforged::default() };
+                        &made
+                    }
+                };
+                w.cstr(&r.name_2)?;
+                w.cstr(&r.label)?;
+                w.cstr(&r.file_2)?;
+                w.i32(r.unknown_3);
+                w.cstr(&r.unknown_4)?;
+                w.i32(r.unknown_5);
+                w.cstr(&r.unknown_6)?;
+                w.i32(r.unknown_7);
+                for t in [&r.unknown_8, &r.unknown_9, &r.unknown_10, &r.unknown_11] {
+                    w.cstr(t)?;
+                }
+                if self.version >= 3 {
+                    w.i32(r.unknown_12);
+                }
+            }
         }
         Ok(w.into_bytes())
     }
@@ -291,10 +350,10 @@ const MIN_SOUND: usize = 3 + 17 * 4;
 pub fn parse(bytes: &[u8]) -> BinResult<Sounds> {
     let mut r = Reader::new(bytes);
     let version = r.u32()?;
-    if version != VERSION {
+    if !VERSIONS.contains(&version) {
         return Err(BinError::new(
             0,
-            format!("unknown w3s version {version} (1 is the one known)"),
+            format!("unknown w3s version {version} (1, 2 and 3 are the ones known)"),
         ));
     }
     let sounds = r.list(MIN_SOUND, |r| {
@@ -312,6 +371,22 @@ pub fn parse(bytes: &[u8]) -> BinResult<Sounds> {
                 Value::Int(r.i32()?)
             };
             s.set_number(name, value);
+        }
+        if version >= 2 {
+            let mut f = Reforged { name_2: r.cstr()?, label: r.cstr()?, file_2: r.cstr()?, ..Reforged::default() };
+            f.unknown_3 = r.i32()?;
+            f.unknown_4 = r.cstr()?;
+            f.unknown_5 = r.i32()?;
+            f.unknown_6 = r.cstr()?;
+            f.unknown_7 = r.i32()?;
+            f.unknown_8 = r.cstr()?;
+            f.unknown_9 = r.cstr()?;
+            f.unknown_10 = r.cstr()?;
+            f.unknown_11 = r.cstr()?;
+            if version >= 3 {
+                f.unknown_12 = r.i32()?;
+            }
+            s.reforged = Some(f);
         }
         Ok(s)
     })?;

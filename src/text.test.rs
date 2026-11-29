@@ -33,11 +33,11 @@ fn left_out_fields_take_world_editors_values() {
 
 #[test]
 fn errors_in_the_text() {
-    let p = from_text("[w3s]\nversion=2\n[gg_snd_A]\nvolume=1.5\npitch=x\nflags=-1\nloud=1\nvolume=2\nfile=\"a\",\"b\"\n");
+    let p = from_text("[w3s]\nversion=4\n[gg_snd_A]\nvolume=1.5\npitch=x\nflags=-1\nloud=1\nvolume=2\nfile=\"a\",\"b\"\n");
     assert!(p.file.is_none());
     let e: Vec<String> = p.errors.iter().map(|e| format!("{}: {}", e.line, e.message)).collect();
     let want = [
-        "2: the version is 1",
+        "2: the version is 1, 2 or 3",
         "4: `volume`: a whole number, or `default`",
         "5: `pitch`: a number, or `default`",
         "6: `flags`: a whole number",

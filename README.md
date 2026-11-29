@@ -18,7 +18,7 @@ Little-endian; strings end with a NUL.
 
 | type | field |
 |---|---|
-| u32 | format version: 1, the only one in any map at hand |
+| u32 | format version: 1 (1.26 and before); 2, 3 (Reforged's World Editor: the fields after the cone below) |
 | u32 | the number of sounds |
 | | then each sound: |
 | string | the script's variable, `gg_snd_AltarOfKingsWhat1` |
@@ -34,6 +34,13 @@ Little-endian; strings end with a NUL.
 | f32 × 2 | cone inside, cone outside (angles) |
 | i32 | cone outside volume |
 | f32 × 3 | cone orientation: x, y, z |
+| | versions 2 and 3 (`Reforged`), as HiveWE reads them (`base/sounds.ixx`): |
+| string | the variable again (`name_2`) |
+| string | the sound's label in `UI\SoundInfo\*.slk` (`label`): Reforged's World Editor writes `SetSoundParamsFromLabel(s, label)` of it; empty for none |
+| string | the file again (`file_2`) |
+| i32, string, i32, string, i32 | unknown (`unknown_3` ... `unknown_7`; `-1`, empty, `-1`, empty, `0` in every map seen) |
+| string × 4 | unknown (`unknown_8` ... `unknown_11`; empty in every map seen) |
+| i32 | version 3's alone: unknown (`unknown_12`; `1` in every map seen) |
 
 **Use default.** World Editor's "use default" is stored as `-1` in an
 integer field and `2^32` (`0x4F800000`, 4294967296) in a number field:

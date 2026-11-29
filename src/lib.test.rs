@@ -41,7 +41,7 @@ fn flags_and_channels() {
 #[test]
 fn bad_files() {
     let err = |b: &[u8]| parse(b).unwrap_err().to_string();
-    assert!(err(&[2, 0, 0, 0, 0, 0, 0, 0]).contains("unknown w3s version 2"));
+    assert!(err(&[4, 0, 0, 0, 0, 0, 0, 0]).contains("unknown w3s version 4"));
     assert!(err(&[1, 0, 0, 0, 0xFF, 0xFF, 0, 0]).contains("doesn't fit"));
     let mut bytes = two().to_bytes().unwrap();
     bytes.push(0);
@@ -73,4 +73,28 @@ fn corpus() {
     }
     println!("{n} files, {sounds} sounds");
     assert!(bad.is_empty(), "{} of {n}:\n{}", bad.len(), bad.join("\n"));
+}
+
+/// Version 3 (Reforged's World Editor): a sound's fields after its cone,
+/// as a map it saved has them; read and written back, its text too.
+#[test]
+fn version_3_as_reforged_writes_it() {
+    let mut file = Sounds { version: 3, sounds: Vec::new() };
+    let mut s = Sound::new("gg_snd_DeathPactTargetBirth1", "Abilities/Spells/Undead/DeathPact/DeathPactTargetBirth1.flac");
+    s.reforged = Some(Reforged { name_2: s.name.clone(), label: "DeathPactTarget".into(), file_2: s.file.clone(), unknown_3: -1, unknown_5: -1, unknown_12: 1, ..Reforged::default() });
+    file.sounds.push(s);
+    file.sounds.push(Sound::new("gg_snd_X", "x.wav"));
+    let bytes = file.to_bytes().unwrap();
+    let back = parse(&bytes).unwrap();
+    assert_eq!(back.sounds[0], file.sounds[0]);
+    assert_eq!(back.sounds[1].reforged.as_ref().map(|r| (r.name_2.as_str(), r.label.as_str())), Some(("gg_snd_X", "")));
+    assert_eq!(back.to_bytes().unwrap(), bytes);
+    let text = text::to_text(&back).unwrap();
+    assert!(text.contains("label=\"DeathPactTarget\"") && text.contains("unknown_12=1"), "{text}");
+    let again = text::from_text(&text);
+    assert!(again.errors.is_empty(), "{:?}", again.errors);
+    assert_eq!(again.file.unwrap().to_bytes().unwrap(), bytes);
+    // Version 2: without `unknown_12`.
+    let two = Sounds { version: 2, ..back.clone() };
+    assert_eq!(parse(&two.to_bytes().unwrap()).unwrap().to_bytes().unwrap().len(), bytes.len() - 8);
 }

@@ -30,7 +30,7 @@ use bni_rs::ast::{Field, Item};
 use bni_rs::string::{quote, unquote};
 use parser_rs::{ParseError, Span};
 
-use crate::{DEFAULT_INT, DEFAULT_REAL, NUMBERS, Sound, Sounds, VERSION, Value};
+use crate::{DEFAULT_INT, DEFAULT_REAL, NUMBERS, Reforged, Sound, Sounds, VERSIONS, Value};
 
 /// The first section's name.
 pub const HEADER: &str = "w3s";
@@ -39,7 +39,34 @@ pub const HEADER: &str = "w3s";
 /// text writes them.
 pub const HEAD_FIELDS: [&str; 3] = ["file", "eax", "flags"];
 
-/// Every key a sound's section may have, in the text's order.
+/// The keys of a sound's [`Reforged`] fields (versions 2 and 3), in the
+/// text's order; `unknown_12` version 3's alone.
+pub const REFORGED_FIELDS: [&str; 13] = ["name_2", "label", "file_2", "unknown_3", "unknown_4", "unknown_5", "unknown_6", "unknown_7", "unknown_8", "unknown_9", "unknown_10", "unknown_11", "unknown_12"];
+
+/// [`Reforged`]'s strings and integers by their keys.
+fn reforged_text(r: &Reforged, version: u32) -> Vec<(&'static str, String)> {
+    let mut out = vec![
+        ("name_2", quote(&r.name_2)),
+        ("label", quote(&r.label)),
+        ("file_2", quote(&r.file_2)),
+        ("unknown_3", value_text(Value::Int(r.unknown_3))),
+        ("unknown_4", quote(&r.unknown_4)),
+        ("unknown_5", value_text(Value::Int(r.unknown_5))),
+        ("unknown_6", quote(&r.unknown_6)),
+        ("unknown_7", value_text(Value::Int(r.unknown_7))),
+        ("unknown_8", quote(&r.unknown_8)),
+        ("unknown_9", quote(&r.unknown_9)),
+        ("unknown_10", quote(&r.unknown_10)),
+        ("unknown_11", quote(&r.unknown_11)),
+    ];
+    if version >= 3 {
+        out.push(("unknown_12", value_text(Value::Int(r.unknown_12))));
+    }
+    out
+}
+
+/// Every key a sound's section may have, in the text's order (version 1's;
+/// 2 and 3 add [`REFORGED_FIELDS`]).
 pub fn fields() -> Vec<&'static str> {
     let numbers = Sound::new("", "").numbers().map(|(n, _)| n);
     HEAD_FIELDS.iter().copied().chain(numbers).collect()
@@ -72,6 +99,12 @@ pub fn to_text(file: &Sounds) -> Result<String, String> {
         out += &format!("flags=0x{:08X}\n", s.flags);
         for (name, v) in s.numbers() {
             out += &format!("{name}={}\n", value_text(v));
+        }
+        if file.version >= 2 {
+            let made = Reforged { name_2: s.name.clone(), file_2: s.file.clone(), unknown_3: DEFAULT_INT, unknown_5: DEFAULT_INT, unknown_12: 1, ..Reforged::default() };
+            for (key, v) in reforged_text(s.reforged.as_ref().unwrap_or(&made), file.version) {
+                out += &format!("{key}={v}\n");
+            }
         }
     }
     Ok(out)
@@ -120,10 +153,10 @@ pub fn from_bni(doc: &Document) -> Parsed {
     for item in &header.items {
         match item.key.as_ref().map(|k| k.text.trim()) {
             Some("version") => match item.value_text().trim().parse::<u32>() {
-                Ok(VERSION) => {}
+                Ok(v) if VERSIONS.contains(&v) => file.version = v,
                 _ => errors.push(error(
                     item_span(item),
-                    format!("the version is {VERSION}, the only one known"),
+                    "the version is 1, 2 or 3, the ones known".to_string(),
                 )),
             },
             _ => errors.push(error(
@@ -132,10 +165,15 @@ pub fn from_bni(doc: &Document) -> Parsed {
             )),
         }
     }
-    let keys = fields();
+    let mut keys = fields();
     debug_assert_eq!(keys.len(), HEAD_FIELDS.len() + NUMBERS);
+    if file.version >= 2 {
+        keys.extend(REFORGED_FIELDS.iter().take(if file.version >= 3 { 13 } else { 12 }));
+    }
     for section in sounds {
         let mut sound = Sound::new(section.name.text.clone(), "");
+        let mut reforged = Reforged { unknown_3: DEFAULT_INT, unknown_5: DEFAULT_INT, unknown_12: 1, ..Reforged::default() };
+        let (mut name_2, mut file_2) = (None, None);
         let mut seen: Vec<&str> = Vec::new();
         for item in &section.items {
             let span = item_span(item);
@@ -159,6 +197,24 @@ pub fn from_bni(doc: &Document) -> Parsed {
                 "file" => string(item).map(|s| sound.file = s),
                 "eax" => string(item).map(|s| sound.eax = s),
                 "flags" => one(item).and_then(flags).map(|f| sound.flags = f),
+                "name_2" => string(item).map(|s| name_2 = Some(s)),
+                "file_2" => string(item).map(|s| file_2 = Some(s)),
+                "label" => string(item).map(|s| reforged.label = s),
+                "unknown_4" => string(item).map(|s| reforged.unknown_4 = s),
+                "unknown_6" => string(item).map(|s| reforged.unknown_6 = s),
+                "unknown_8" => string(item).map(|s| reforged.unknown_8 = s),
+                "unknown_9" => string(item).map(|s| reforged.unknown_9 = s),
+                "unknown_10" => string(item).map(|s| reforged.unknown_10 = s),
+                "unknown_11" => string(item).map(|s| reforged.unknown_11 = s),
+                "unknown_3" | "unknown_5" | "unknown_7" | "unknown_12" => one(item).and_then(|f| number(f, false)).map(|v| {
+                    let Value::Int(i) = v else { return };
+                    match key {
+                        "unknown_3" => reforged.unknown_3 = i,
+                        "unknown_5" => reforged.unknown_5 = i,
+                        "unknown_7" => reforged.unknown_7 = i,
+                        _ => reforged.unknown_12 = i,
+                    }
+                }),
                 _ => {
                     let real = sound
                         .numbers()
@@ -175,6 +231,13 @@ pub fn from_bni(doc: &Document) -> Parsed {
                     Bad::Message(m) => error(span, format!("`{key}`: {m}")),
                 });
             }
+        }
+        // Versions 2 and 3: the name and the file again, as written or
+        // the sound's own.
+        if file.version >= 2 {
+            reforged.name_2 = name_2.unwrap_or_else(|| sound.name.clone());
+            reforged.file_2 = file_2.unwrap_or_else(|| sound.file.clone());
+            sound.reforged = Some(reforged);
         }
         file.sounds.push(sound);
     }
